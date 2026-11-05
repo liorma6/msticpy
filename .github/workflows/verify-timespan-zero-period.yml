@@ -1,0 +1,60 @@
+name: Verify zero-length TimeSpan
+on:
+  push:
+    branches: [ci/verify-timespan-zero-period]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Python 3.12 / ${{ matrix.version }}
+    if: github.repository == 'liorma6/msticpy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: baseline
+            sha: 80e14162d2485e6e9648ecd901bbe1d04a724fd1
+          - version: fixed
+            sha: bfd0d47169207fa5099f1a8ab9c50443bd9f7391
+    env:
+      MSTICPYCONFIG: ./tests/msticpyconfig-test.yaml
+      MSTICPY_BUILD_SOURCE: fork
+      JUPYTER_PLATFORM_DIRS: 1
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Install project test dependencies
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install -e ".[test]" xgboost-cpu
+      - name: Set up offline fixtures from the project
+        run: |
+          mkdir -p ~/.msticpy/mordor
+          cp tests/testdata/geolite/GeoLite2-City.mmdb ~/.msticpy/
+          touch ~/.msticpy/GeoLite2-City.mmdb
+          cp -r tests/testdata/mordor/. ~/.msticpy/mordor/
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+          cache = Path.home() / ".msticpy" / "mordor"
+          for fname in ("mitre_tact_cache.json", "mitre_tech_cache.json"):
+              (cache / fname).touch()
+          metadata = cache / "mordor_cache.json"
+          data = json.loads(metadata.read_text())
+          for item in data.values():
+              item["mp_last_updated"] = datetime.now(timezone.utc).isoformat()
+          metadata.write_text(json.dumps(data, indent=4))
+          PY
+      - name: Test TimeSpan
+        run: python -m pytest -q tests/common/test_timespan.py
+      - name: Run project test suite
+        run: python -m pytest tests -n 2 --tb=short --junitxml=/tmp/msticpy-tests.xml --cov=msticpy --cov-report=xml
